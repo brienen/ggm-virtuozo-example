@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Virtuoso SPARQL Demo</title>
+  <style>
+    :root {
+      --bg: #0f172a; --panel: #1e293b; --border: #334155;
+      --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --accent-d: #0ea5e9;
+      --ok: #4ade80; --err: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5;
+    }
+    header {
+      padding: 1.5rem 2rem; border-bottom: 1px solid var(--border);
+      display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap;
+    }
+    header h1 { margin: 0; font-size: 1.4rem; }
+    header .sub { color: var(--muted); font-size: .9rem; }
+    #status { margin-left: auto; font-size: .85rem; color: var(--muted); }
+    #status .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+      background: var(--muted); margin-right: .4rem; vertical-align: middle; }
+    #status.up   .dot { background: var(--ok); }
+    #status.down .dot { background: var(--err); }
+    main { max-width: 1000px; margin: 0 auto; padding: 1.5rem 2rem; }
+    .card { background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; padding: 1.25rem; margin-bottom: 1.25rem; }
+    label { font-size: .8rem; text-transform: uppercase; letter-spacing: .05em;
+      color: var(--muted); }
+    textarea {
+      width: 100%; min-height: 190px; margin-top: .5rem; padding: .8rem;
+      font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace; font-size: .9rem;
+      background: #0b1220; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; resize: vertical;
+    }
+    .toolbar { display: flex; gap: .75rem; margin-top: .9rem; flex-wrap: wrap; align-items: center; }
+    button {
+      background: var(--accent-d); color: #06283d; border: none; font-weight: 600;
+      padding: .6rem 1.1rem; border-radius: 8px; cursor: pointer; font-size: .9rem;
+    }
+    button:hover { background: var(--accent); }
+    button.secondary { background: transparent; color: var(--accent);
+      border: 1px solid var(--accent-d); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .examples { margin-left: auto; display: flex; gap: .4rem; flex-wrap: wrap; }
+    .examples button { background: #334155; color: var(--text); font-weight: 500;
+      font-size: .8rem; padding: .4rem .7rem; }
+    .examples button:hover { background: #475569; }
+    .meta { font-size: .85rem; color: var(--muted); margin-bottom: .6rem; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    th, td { text-align: left; padding: .55rem .7rem; border-bottom: 1px solid var(--border);
+      vertical-align: top; word-break: break-word; }
+    th { color: var(--accent); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+    tr:hover td { background: rgba(56,189,248,.06); }
+    .table-wrap { overflow-x: auto; }
+    pre.error { color: var(--err); background: #2a1414; padding: .8rem; border-radius: 8px;
+      white-space: pre-wrap; font-size: .85rem; }
+    .empty { color: var(--muted); padding: .5rem 0; }
+    a { color: var(--accent); }
+    code { background: #0b1220; padding: .1rem .35rem; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🔷 Virtuoso SPARQL Demo</h1>
+    <span class="sub">Flask&nbsp;→&nbsp;OpenLink Virtuoso triplestore</span>
+    <span id="status"><span class="dot"></span><span class="txt">verbinden…</span></span>
+  </header>
+
+  <main>
+    <div class="card">
+      <label for="query">SPARQL-query</label>
+      <textarea id="query" spellcheck="false">{{ default_query }}</textarea>
+      <div class="toolbar">
+        <button id="run">▶ Uitvoeren</button>
+        <button id="reload" class="secondary">↻ Voorbeelddata herladen</button>
+        <div class="examples">
+          <button data-ex="personen">Personen</button>
+          <button data-ex="boeken">Boeken + auteurs</button>
+          <button data-ex="relaties">Wie kent wie</button>
+          <button data-ex="alles">Alle triples</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="meta" id="meta">Resultaten verschijnen hier.</div>
+      <div id="result"></div>
+    </div>
+  </main>
+
+  <script>
+    const EXAMPLES = {
+      personen: `PREFIX foaf: <http://xmlns.com/foaf/0.1/>
+SELECT ?naam ?leeftijd
+FROM <http://example.org/demo>
+WHERE {
+  ?p a foaf:Person ; foaf:name ?naam ; foaf:age ?leeftijd .
+}
+ORDER BY DESC(?leeftijd)`,
+      boeken: `PREFIX dc: <http://purl.org/dc/terms/>
+PREFIX foaf: <http://xmlns.com/foaf/0.1/>
+PREFIX ex: <http://example.org/>
+SELECT ?titel ?auteur ?jaar
+FROM <http://example.org/demo>
+WHERE {
+  ?b a ex:Book ; dc:title ?titel ; dc:creator ?c ; ex:year ?jaar .
+  ?c foaf:name ?auteur .
+}
+ORDER BY ?jaar`,
+      relaties: `PREFIX foaf: <http://xmlns.com/foaf/0.1/>
+SELECT ?persoon ?kent
+FROM <http://example.org/demo>
+WHERE {
+  ?a foaf:knows ?b .
+  ?a foaf:name ?persoon .
+  ?b foaf:name ?kent .
+}`,
+      alles: `SELECT ?s ?p ?o
+FROM <http://example.org/demo>
+WHERE { ?s ?p ?o }
+LIMIT 100`
+    };
+
+    const $ = id => document.getElementById(id);
+    const qBox = $('query');
+
+    document.querySelectorAll('.examples button').forEach(b =>
+      b.addEventListener('click', () => { qBox.value = EXAMPLES[b.dataset.ex]; runQuery(); }));
+
+    $('run').addEventListener('click', runQuery);
+    $('reload').addEventListener('click', reloadData);
+
+    async function runQuery() {
+      const query = qBox.value.trim();
+      if (!query) return;
+      setMeta('Bezig met uitvoeren…');
+      $('result').innerHTML = '';
+      try {
+        const res = await fetch('/api/query', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query })
+        });
+        const data = await res.json();
+        if (!res.ok) return showError(data.error || 'Onbekende fout');
+        renderResults(data);
+      } catch (e) { showError(String(e)); }
+    }
+
+    async function reloadData() {
+      setMeta('Voorbeelddata herladen…');
+      try {
+        const res = await fetch('/api/reload', { method: 'POST' });
+        const data = await res.json();
+        setMeta(res.ok ? '✓ ' + data.message : '✗ ' + (data.error || 'fout'));
+      } catch (e) { showError(String(e)); }
+    }
+
+    function renderResults(data) {
+      // ASK-query
+      if (typeof data.boolean !== 'undefined') {
+        setMeta('ASK-resultaat');
+        $('result').innerHTML = `<p class="empty">boolean = <code>${data.boolean}</code></p>`;
+        return;
+      }
+      const vars = data.head?.vars || [];
+      const rows = data.results?.bindings || [];
+      setMeta(`${rows.length} rij(en) · kolommen: ${vars.join(', ') || '–'}`);
+      if (!rows.length) { $('result').innerHTML = '<p class="empty">Geen resultaten.</p>'; return; }
+      let html = '<div class="table-wrap"><table><thead><tr>' +
+        vars.map(v => `<th>${v}</th>`).join('') + '</tr></thead><tbody>';
+      for (const r of rows) {
+        html += '<tr>' + vars.map(v => {
+          const cell = r[v];
+          if (!cell) return '<td></td>';
+          let val = cell.value;
+          if (cell.type === 'uri') val = `<a href="${val}" target="_blank" rel="noopener">${val}</a>`;
+          return `<td>${val}</td>`;
+        }).join('') + '</tr>';
+      }
+      html += '</tbody></table></div>';
+      $('result').innerHTML = html;
+    }
+
+    function showError(msg) {
+      setMeta('Fout');
+      $('result').innerHTML = `<pre class="error">${escapeHtml(msg)}</pre>`;
+    }
+    function setMeta(t) { $('meta').textContent = t; }
+    function escapeHtml(s) {
+      return s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+    }
+
+    async function poll() {
+      try {
+        const r = await fetch('/health');
+        const s = $('status');
+        if (r.ok) { s.className = 'up'; s.querySelector('.txt').textContent = 'Virtuoso verbonden'; }
+        else { s.className = 'down'; s.querySelector('.txt').textContent = 'Virtuoso niet bereikbaar'; }
+      } catch { $('status').className = 'down'; }
+    }
+    poll(); setInterval(poll, 5000);
+  </script>
+</body>
+</html>
